@@ -95,7 +95,7 @@
 #define DOUBLE_TAP_ZOOM_IN    0.7f   /* 右半：放大(距离*0.7，拉近) */
 #define DOUBLE_TAP_ZOOM_OUT   1.4f   /* 左半：缩小(距离*1.4，拉远) */
 
-/* 表盘装饰层状态。装饰能力不在引擎里，由 example 提供，通过渲染钩子插入。 */
+/* 表盘装饰层状态。装饰能力不在引擎里，由 example 通过后绘制钩子提供。 */
 static wf_decor_t g_wf;
 
 static volatile bool g_running = true;
@@ -491,11 +491,10 @@ int main(int argc, FAR char *argv[])
     /* 太空昼夜光照。light_dir 在 view 空间：光跟随相机，晨昏线固定在屏幕上、
      * 地表从明暗交界滚过，视觉上等价于"太阳不动 + 地球自转"。
      * 着色是逐三角形 flat 的，但晨昏线本身是渐变，实测 960 三角形已无可见台阶。 */
-    /* ---- 装饰层：全部由 example 提供，引擎只在两个时机回调 ---- */
+    /* ---- 装饰层：由 example 在 3D 几何完成后绘制 ---- */
     wf_decor_init(&g_wf);
     wf_preset_space(&g_wf);          /* 观感参数集中在这一个预设里 */
-    r3d_engine_set_clear_color(0xFF000000u);   /* 太空背景 */
-    int overlay = (r3d_engine_set_render_hook(wf_decor_hook, &g_wf) == 0);
+    int overlay = (r3d_engine_set_post_geometry_hook(wf_decor_hook, &g_wf) == 0);
     if (!overlay)
         fprintf(stderr, "[%s] render hook unsupported by backend\n", LOG_TAG);
 
@@ -601,7 +600,8 @@ int main(int argc, FAR char *argv[])
                 wf_frame_t wff = {
                     .scr_w    = scr_w,
                     .scr_h    = scr_h,
-                    .sphere_r = r3d_engine_get_screen_radius(),
+                    /* 固定场景：初始 zoom=0.90，布局半径按 1/0.90 放大。 */
+                    .sphere_r = (float)scr_h * 0.2884f,
                 };
                 wf_frame(&g_wf, &wff, hms, date);
             }

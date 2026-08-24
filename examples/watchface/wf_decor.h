@@ -2,10 +2,8 @@
  * wf_decor.h — 表盘装饰层示例：背景星点、大气光晕、明暗遮罩、装饰弧、文字
  *
  * 这些都不是 3D 能力，所以不放进 r3d 引擎。r3d 只负责 mesh 绘制，本文件通过
- * 引擎的渲染钩子(r3d_engine_set_render_hook)在两个时机插入自己的 2D 绘制：
- *
- *   PRE_GEOMETRY   星点 —— 画在清屏后、几何前，于是星球天然遮住它们
- *   POST_GEOMETRY  明暗遮罩 → 光晕 → 装饰弧 → 文字，依次叠在几何之上
+ * 引擎的后绘制钩子(r3d_engine_set_post_geometry_hook)在 3D 几何完成后插入
+ * 自己的 2D 绘制：星点、明暗遮罩、光晕、装饰弧和文字。
  *
  * POST 阶段的顺序有讲究：遮罩是乘法压暗，必须最先贴，否则会把光晕一起压暗；
  * 光晕是 additive；文字最后画，才不被压暗也不被冲淡。
@@ -21,7 +19,6 @@
 #ifndef WF_DECOR_H
 #define WF_DECOR_H
 
-#include "r3d/r3d_backend.h"   /* r3d_render_stage_t */
 #include "vg_lite.h"
 #include "wf_font.h"
 #include <stdlib.h>
@@ -331,6 +328,11 @@ static inline void wf_draw_stars(wf_decor_t *d, vg_lite_buffer_t *target,
         float x = u * fw, y = v * fh;
         float dx = x - sc, dy = y - scy;
         if (dx*dx + dy*dy > rscr * rscr) continue;   /* 圆屏外不画 */
+        float keepout = d->r;
+        if (d->halo_on && d->halo_extent > 1.0f)
+            keepout *= d->halo_extent;
+        if (keepout > 1.0f && dx*dx + dy*dy < keepout * keepout)
+            continue;                                /* POST 后不盖住星球 */
         float sz = 0.7f + b * 1.2f;
         wf_pw_rect(&pw, x - sz * 0.5f, y - sz * 0.5f, sz, sz);
     }
@@ -466,7 +468,7 @@ static inline float wf_set_text_arc(wf_decor_t *d, int slot, const char *text,
 typedef struct {
     /* 屏幕尺寸与星球状态，每帧由调用方给出 */
     int   scr_w, scr_h;
-    float sphere_r;     /* 星球屏幕半径，来自 r3d_engine_get_screen_radius() */
+    float sphere_r;     /* 星球屏幕半径，由 demo 按固定场景参数提供 */
 } wf_frame_t;
 
 static inline void wf_preset_space(wf_decor_t *d)
@@ -556,21 +558,18 @@ static inline void wf_clock_text(float elapsed_total, char *hms, size_t hms_sz,
 
 /* ------------------------------------------------------------------- 钩子 */
 
-/* 注册给 r3d_engine_set_render_hook。user 指向 wf_decor_t。 */
-static inline void wf_decor_hook(r3d_render_stage_t stage, void *target,
-                                 int w, int h, void *user)
+/* 注册给 r3d_engine_set_post_geometry_hook。user 指向 wf_decor_t。 */
+static inline void wf_decor_hook(void *target, int w, int h, void *user)
 {
     wf_decor_t *d = (wf_decor_t *)user;
     vg_lite_buffer_t *tb = (vg_lite_buffer_t *)target;
     if (!d || !tb) return;
 
-    if (stage == R3D_RENDER_PRE_GEOMETRY) {
-        wf_draw_stars(d, tb, w, h);
-        return;
-    }
-
-    /* POST：遮罩(乘法压暗)必须先贴，否则会把光晕一起压暗；光晕 additive；
+    /* 星点只保留在星球和光晕外侧，故在 POST 阶段绘制也不会盖住 3D 几何。
+     * 遮罩(乘法压暗)必须先贴，否则会把光晕一起压暗；光晕 additive；
      * 弧线与文字最后画。 */
+    wf_draw_stars(d, tb, w, h);
+
     if (d->shade_on && d->r > 1.0f && wf_shade_bake(d))
         wf_blit_tex(tb, &d->shade_buf, d->cx, d->cy,
                     2.0f * d->r * WF_SHADE_MARGIN, VG_LITE_BLEND_SRC_OVER);
@@ -581,7 +580,6 @@ static inline void wf_decor_hook(r3d_render_stage_t stage, void *target,
 
     wf_draw_arcs(d, tb, w, h);
     wf_draw_text(d, tb, w, h);
-    vg_lite_finish();
 }
 
 #endif /* WF_DECOR_H */
